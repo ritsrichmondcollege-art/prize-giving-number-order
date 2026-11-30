@@ -4,8 +4,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>School Prize-Giving</title>
 <style>
-:root{--bg:#f6f7fb;--card:#fff;--text:#1d2433;--muted:#6b7385;--line:#d9deea;--accent:#2b4acb;--red:#d42a2a;--redtext:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12151d;--card:#1b2030;--text:#eef1f8;--muted:#9aa3b8;--line:#2d3550;--accent:#7f95ff;--red:#e24b4b}}
+:root{--bg:#f6f7fb;--card:#fff;--text:#1d2433;--muted:#6b7385;--line:#d9deea;--accent:#2b4acb;--red:#d42a2a;--redtext:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#12151d;--card:#1b2030;--text:#eef1f8;--muted:#9aa3b8;--line:#2d3550;--accent:#7f95ff;--red:#e24b4b}}
 *{box-sizing:border-box}
 html{color-scheme:light dark}
 body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -16,20 +16,20 @@ h1{margin:0;font-size:1.6rem}
 button,input{font:inherit}
 .btn{border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px 14px;border-radius:8px;cursor:pointer}
 .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
-input{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text)}
+input{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text);max-width:170px}
 .stats{max-width:1200px;margin:0 auto;padding:0 16px 8px;color:var(--muted);font-size:.95rem}
 .stats b{color:var(--red)}
 .badge{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--accent);color:#fff;font-size:.8rem}
 #grid{max-width:900px;margin:8px auto 0;padding:0 16px;display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
-.col{display:contents}
-.n{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:10px;padding:12px 0;text-align:center;font-weight:700;font-size:1.7rem;line-height:1.1;cursor:default;user-select:none}
-#more{height:60px;text-align:center;color:var(--muted);padding-top:20px}
+.n{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:10px;padding:12px 0;text-align:center;font-weight:700;font-size:1.7rem;line-height:1.1;user-select:none}
 .admin .n{cursor:pointer}
 .n.red{background:var(--red);color:var(--redtext);border-color:var(--red)}
+#more{height:60px}
 #msg{max-width:1200px;margin:0 auto;padding:0 16px;min-height:1.3em;color:var(--muted);font-size:.9rem}
 </style>
-<style>artifact-sync,artifact-local{display:contents}</style><style>artifact-sync,artifact-local{display:contents}</style><style>artifact-sync,artifact-local{display:contents}</style><style>artifact-sync,artifact-local{display:contents}</style><style>artifact-sync,artifact-local{display:contents}</style><style>artifact-sync,artifact-local{display:contents}</style></head>
-<body class="">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.min.js"></script>
+</head>
+<body>
 <header>
   <div>
     <h1>School Prize-Giving</h1>
@@ -42,148 +42,130 @@ input{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background
 <div id="grid"></div>
 <div id="more"></div>
 
-<script type="application/json" id="state">{"total":2500,"red":[3,4,5,6,7,8,9,10,11,116,130,185]}</script>
 <script>
 (function(){
-  // Admin password gate. Change it by replacing this value and republishing.
-  var ADMIN_PASSWORD = "prize2026";
+  // Publishable key is safe in browser code. NEVER put the secret key here.
+  var SUPABASE_URL = "https://eifxfogxqhwejzizpdpv.supabase.co";
+  var SUPABASE_KEY = "sb_publishable_fHhrxCrr-LU-6FQcxG0PzQ_2dZJzesO";
+  var TOTAL = 2500;
 
-  var state;
-  try { state = JSON.parse(document.getElementById("state").textContent); } catch(e){ state = {total:2500, red:[]}; }
-  var red = new Set(state.red || []);
-  if (!(window.claude && claude.use)) { try { var ls = JSON.parse(localStorage.getItem("pg-red") || "null"); if (ls) red = new Set(ls); } catch(e){} }
-  var total = state.total || 2500;
-  var isAdmin = false;
-  try { isAdmin = sessionStorage.getItem("pg-admin") === "1"; } catch(e){}
+  var sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  var red = new Set();
+  var isAdmin = false, adminOn = false;
 
-  var grid = document.getElementById("grid");
-  var stats = document.getElementById("stats");
-  var msg = document.getElementById("msg");
-  var bar = document.getElementById("bar");
-  var cells = [];
+  var grid = document.getElementById("grid"), stats = document.getElementById("stats"),
+      msg = document.getElementById("msg"), bar = document.getElementById("bar"),
+      moreEl = document.getElementById("more");
 
-  var PER_COL = 25, COLS_PER_BATCH = 6, nextCol = 0, totalCols = Math.ceil(total / PER_COL);
-  var moreEl = document.getElementById("more");
-
+  // ---- grid (rendered in batches for speed) ----
+  var BATCH = 150, next = 1;
   function loadBatch(){
     var frag = document.createDocumentFragment();
-    for (var c = 0; c < COLS_PER_BATCH && nextCol < totalCols; c++, nextCol++){
-      var col = document.createElement("div");
-      col.className = "col";
-      var start = nextCol * PER_COL + 1, end = Math.min(total, start + PER_COL - 1);
-      for (var i = start; i <= end; i++){
-        var d = document.createElement("div");
-        d.className = "n" + (red.has(i) ? " red" : "");
-        d.textContent = i;
-        d.dataset.n = i;
-        col.appendChild(d);
-      }
-      frag.appendChild(col);
+    for (var i = 0; i < BATCH && next <= TOTAL; i++, next++){
+      var d = document.createElement("div");
+      d.className = "n" + (red.has(next) ? " red" : "");
+      d.textContent = next; d.dataset.n = next;
+      frag.appendChild(d);
     }
     grid.appendChild(frag);
-    if (nextCol >= totalCols) moreEl.textContent = "";
   }
+  loadBatch();
+  if ("IntersectionObserver" in window){
+    var io = new IntersectionObserver(function(e){
+      if (e[0].isIntersecting && next <= TOTAL) loadBatch();
+      if (next > TOTAL) io.disconnect();
+    }, {rootMargin:"800px"});
+    io.observe(moreEl);
+  } else { while (next <= TOTAL) loadBatch(); }
 
-  function build(){
-    loadBatch();
-    if ("IntersectionObserver" in window){
-      var io = new IntersectionObserver(function(entries){
-        if (entries[0].isIntersecting && nextCol < totalCols) loadBatch();
-        if (nextCol >= totalCols) io.disconnect();
-      }, {rootMargin:"600px"});
-      io.observe(moreEl);
-    } else { while (nextCol < totalCols) loadBatch(); }
+  function setCell(n, on){
+    var el = grid.querySelector('[data-n="' + n + '"]');
+    if (el) el.classList.toggle("red", on);
   }
-
   function updateStats(){
     stats.textContent = "";
-    var b = document.createElement("b");
-    b.textContent = red.size;
+    var b = document.createElement("b"); b.textContent = red.size;
     stats.appendChild(b);
-    stats.appendChild(document.createTextNode(" of " + total + " numbers called"));
+    stats.appendChild(document.createTextNode(" of " + TOTAL + " numbers called"));
+  }
+  function repaint(){
+    var els = grid.querySelectorAll(".n");
+    for (var i = 0; i < els.length; i++) els[i].classList.toggle("red", red.has(Number(els[i].dataset.n)));
+    updateStats();
   }
 
+  // ---- load + live updates ----
+  async function loadAll(){
+    var all = [], from = 0, size = 1000;
+    while (true){
+      var r = await sb.from("called_numbers").select("n").order("n").range(from, from + size - 1);
+      if (r.error){ msg.textContent = "Could not load numbers: " + r.error.message; return; }
+      r.data.forEach(function(x){ all.push(x.n); });
+      if (r.data.length < size) break;
+      from += size;
+    }
+    red = new Set(all); repaint();
+  }
+  loadAll();
+  sb.channel("called")
+    .on("postgres_changes", {event:"*", schema:"public", table:"called_numbers"}, function(p){
+      if (p.eventType === "INSERT"){ red.add(p.new.n); setCell(p.new.n, true); }
+      else if (p.eventType === "DELETE"){ red.delete(p.old.n); setCell(p.old.n, false); }
+      updateStats();
+    }).subscribe();
+  setInterval(loadAll, 20000); // safety net if realtime drops
+
+  // ---- admin (Supabase Auth: email + password) ----
   function renderBar(){
     bar.textContent = "";
     if (isAdmin){
-      var badge = document.createElement("span");
-      badge.className = "badge"; badge.textContent = "Admin mode";
-      var out = document.createElement("button");
-      out.className = "btn"; out.textContent = "Log out";
-      out.onclick = function(){ isAdmin = false; try{sessionStorage.removeItem("pg-admin");}catch(e){} document.body.classList.remove("admin"); renderBar(); };
+      var badge = document.createElement("span"); badge.className = "badge"; badge.textContent = "Admin mode";
+      var out = document.createElement("button"); out.className = "btn"; out.textContent = "Log out";
+      out.onclick = async function(){ await sb.auth.signOut(); };
       bar.appendChild(badge); bar.appendChild(out);
+    } else if (!adminOn){
+      var b = document.createElement("button"); b.className = "btn"; b.textContent = "Admin";
+      b.onclick = function(){ adminOn = true; renderBar(); };
+      bar.appendChild(b);
     } else {
-      var pw = document.createElement("input");
-      pw.type = "password"; pw.placeholder = "Admin password"; pw.style.display = "none";
-      var btn = document.createElement("button");
-      btn.className = "btn"; btn.textContent = "Admin";
-      btn.onclick = function(){
-        if (pw.style.display === "none"){ pw.style.display = ""; pw.focus(); btn.textContent = "Log in"; btn.className = "btn primary"; return; }
-        if (pw.value === ADMIN_PASSWORD){
-          isAdmin = true; try{sessionStorage.setItem("pg-admin","1");}catch(e){}
-          document.body.classList.add("admin"); renderBar(); msg.textContent = "Admin mode on. Click a number to turn it red or back.";
-        } else { msg.textContent = "Wrong password."; pw.value = ""; }
+      var em = document.createElement("input"); em.type = "email"; em.placeholder = "Admin email"; em.autocomplete = "username";
+      var pw = document.createElement("input"); pw.type = "password"; pw.placeholder = "Password"; pw.autocomplete = "current-password";
+      var go = document.createElement("button"); go.className = "btn primary"; go.textContent = "Log in";
+      go.onclick = async function(){
+        var r = await sb.auth.signInWithPassword({email: em.value.trim(), password: pw.value});
+        if (r.error){ msg.textContent = "Login failed: " + r.error.message; pw.value = ""; }
       };
-      pw.addEventListener("keydown", function(e){ if (e.key === "Enter") btn.click(); });
-      bar.appendChild(pw); bar.appendChild(btn);
+      pw.addEventListener("keydown", function(e){ if (e.key === "Enter") go.click(); });
+      bar.appendChild(em); bar.appendChild(pw); bar.appendChild(go);
     }
   }
-
-  var timer = null, publishing = false, readOnly = false;
-
-  function schedulePublish(){
-    msg.textContent = "Saving...";
-    clearTimeout(timer);
-    timer = setTimeout(doPublish, 1200);
+  function applySession(session){
+    isAdmin = !!session;
+    document.body.classList.toggle("admin", isAdmin);
+    if (isAdmin) { adminOn = false; msg.textContent = "Admin mode on. Click a number to turn it red or back."; }
+    else if (!adminOn) msg.textContent = "";
+    renderBar();
   }
+  sb.auth.getSession().then(function(r){ applySession(r.data.session); });
+  sb.auth.onAuthStateChange(function(_e, s){ applySession(s); });
 
-  async function doPublish(){
-    if (publishing) { schedulePublish(); return; }
-    publishing = true;
-    try {
-      var artifact = (window.claude && claude.use) ? await claude.use("artifact") : null;
-      if (!artifact){
-        try { localStorage.setItem("pg-red", JSON.stringify(Array.from(red))); } catch(e){}
-        msg.textContent = "Saved on this computer only (not shared with other computers).";
-        publishing = false; return;
-      }
-      var clone = document.documentElement.cloneNode(true);
-      clone.querySelector("#grid").textContent = ""; clone.querySelector("#more").textContent = "";
-      clone.querySelector("#stats").textContent = "";
-      clone.querySelector("#msg").textContent = "";
-      clone.querySelector("#bar").textContent = "";
-      clone.querySelector("body").classList.remove("admin");
-      var data = JSON.stringify({total: total, red: Array.from(red).sort(function(a,b){return a-b;})}).replace(/</g,"\\u003c");
-      clone.querySelector("#state").textContent = data;
-      await artifact.publish("<!DOCTYPE html>\n" + clone.outerHTML);
-      msg.textContent = "Saved. Other screens update automatically.";
-    } catch(err){
-      if (err && (err.code === "not_writer" || err.code === "not_granted")){
-        readOnly = true;
-        msg.textContent = "You are not the page owner, so changes cannot be saved. Open this page while signed in to the owner's Claude account.";
-      } else if (err && err.code === "conflict"){
-        // page reloads to the newest version
-      } else {
-        msg.textContent = "Could not save. Please try again.";
-      }
-    }
-    publishing = false;
-  }
-
-  grid.addEventListener("click", function(e){
-    if (!isAdmin || readOnly) return;
+  grid.addEventListener("click", async function(e){
+    if (!isAdmin) return;
     var t = e.target.closest(".n"); if (!t) return;
-    var n = Number(t.dataset.n);
-    if (red.has(n)) { red.delete(n); t.classList.remove("red"); }
-    else { red.add(n); t.classList.add("red"); }
-    updateStats();
-    schedulePublish();
+    var n = Number(t.dataset.n), on = !red.has(n);
+    // optimistic update
+    if (on) red.add(n); else red.delete(n);
+    setCell(n, on); updateStats();
+    var r = on ? await sb.from("called_numbers").insert({n: n})
+               : await sb.from("called_numbers").delete().eq("n", n);
+    if (r.error && !(on && r.error.code === "23505")){
+      if (on) red.delete(n); else red.add(n);
+      setCell(n, !on); updateStats();
+      msg.textContent = "Could not save: " + r.error.message;
+    } else msg.textContent = "";
   });
 
-  build(); updateStats(); renderBar();
-  if (isAdmin) document.body.classList.add("admin");
+  updateStats(); renderBar();
 })();
 </script>
-
-
 </body></html>
